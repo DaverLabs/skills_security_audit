@@ -1,4 +1,4 @@
-# 🔍 Skills Audit
+# 🔍 Skills Security Audit
 
 **AI-powered security auditor for detecting malicious intent in AI skill repositories**
 
@@ -334,8 +334,8 @@ MIT License - see [LICENSE](LICENSE) file for details
 
 ## 📮 Support
 
-- **Issues**: [GitHub Issues](https://github.com/daverlabs/skills_sec_audit/issues)
-- **Discussions**: [GitHub Discussions](https://github.com/daverlabs/skills_sec_audit/discussions)
+- **Issues**: [GitHub Issues](https://github.com/daverlabs/skills_security_audit/issues)
+- **Discussions**: [GitHub Discussions](https://github.com/daverlabs/skills_security_audit/discussions)
 - **Email**: info@daverlabs.com
 
 ---
