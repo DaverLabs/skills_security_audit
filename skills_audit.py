@@ -23,6 +23,8 @@ import builtins
 import os
 import socket
 import asyncio
+import threading
+import sys
 from pathlib import Path
 from typing import List, Dict
 
@@ -118,6 +120,12 @@ class ASTVisitor(ast.NodeVisitor):
         for n in node.names:
             if n.name.split(".")[0] in DANGEROUS_MODULES:
                 self.findings.append({"category": "dangerous_import", "line": node.lineno})
+        self.generic_visit(node)
+
+    def visit_ImportFrom(self, node):
+        if node.module and node.module.split(".")[0] in DANGEROUS_MODULES:
+            self.findings.append({"category": "dangerous_import", "line": node.lineno})
+        self.generic_visit(node)
 
 def ast_scan(path: Path):
     try:
@@ -183,12 +191,190 @@ def prompt_fuzz(callable_fn):
 # Runtime monitoring
 # ======================================================
 
-RUNTIME_EVENTS = []
+# Thread-local storage for runtime events (safe for concurrent execution)
+_runtime_local = threading.local()
+
+def _get_runtime_events():
+    """Get thread-local runtime events list"""
+    if not hasattr(_runtime_local, 'events'):
+        _runtime_local.events = []
+    return _runtime_local.events
+
+def _clear_runtime_events():
+    """Clear thread-local runtime events"""
+    _runtime_local.events = []
+
+def _get_mocked_modules():
+    """Get thread-local set of mocked module names"""
+    if not hasattr(_runtime_local, 'mocked_modules'):
+        _runtime_local.mocked_modules = set()
+    return _runtime_local.mocked_modules
+
+def _clear_mocked_modules():
+    """Clear thread-local mocked modules"""
+    _runtime_local.mocked_modules = set()
 
 # Store original functions for restoration
 _ORIGINAL_OPEN = builtins.open
 _ORIGINAL_OS_SYSTEM = os.system
 _ORIGINAL_SOCKET = socket.socket
+
+# Import modules we need to hook
+import subprocess
+import io
+_ORIGINAL_SUBPROCESS_RUN = subprocess.run
+_ORIGINAL_SUBPROCESS_CALL = subprocess.call
+_ORIGINAL_SUBPROCESS_POPEN = subprocess.Popen
+_ORIGINAL_IO_OPEN = io.open
+
+# Store original Path methods for file operations
+_ORIGINAL_PATH_OPEN = Path.open
+_ORIGINAL_PATH_READ_TEXT = Path.read_text
+_ORIGINAL_PATH_READ_BYTES = Path.read_bytes
+_ORIGINAL_PATH_WRITE_TEXT = Path.write_text
+_ORIGINAL_PATH_WRITE_BYTES = Path.write_bytes
+
+# Store original import function
+_ORIGINAL_IMPORT = builtins.__import__
+
+# Store original sys.argv
+_ORIGINAL_ARGV = None
+
+# Store original exit functions
+_ORIGINAL_SYS_EXIT = sys.exit
+_ORIGINAL_BUILTINS_EXIT = exit
+_ORIGINAL_BUILTINS_QUIT = quit
+
+# Custom exception for exit interception
+class MockExit(Exception):
+    """Raised when scanned code tries to exit"""
+    def __init__(self, code=0):
+        self.code = code
+        super().__init__(f"Mock exit with code {code}")
+
+class MockModule:
+    """Mock module that returns mock objects for any attribute access"""
+    def __init__(self, name="MockModule", is_class=False):
+        self.__name__ = name
+        self.__file__ = f"<mock {name}>"
+        self._is_class = is_class
+
+    def __getattr__(self, name):
+        # Return a new MockModule that can act as class, function, or attribute
+        return MockModule(f"{self.__name__}.{name}", is_class=False)
+
+    def __call__(self, *args, **kwargs):
+        # When called, return a new instance
+        return MockModule(f"{self.__name__}()", is_class=False)
+
+    # Support for class inheritance: class MyClass(SomeMockModule)
+    def __mro_entries__(self, bases):
+        """Required for using mock as a base class"""
+        return (object,)  # Fall back to object as base class
+
+    # Comparison operators (for version checks like sys.version_info >= (3, 8))
+    def __lt__(self, other):
+        return False
+
+    def __le__(self, other):
+        return False
+
+    def __gt__(self, other):
+        return True
+
+    def __ge__(self, other):
+        return True
+
+    def __eq__(self, other):
+        return False
+
+    def __ne__(self, other):
+        return True
+
+    # Numeric operators (in case code does math with mock values)
+    def __add__(self, other):
+        return MockModule(f"{self.__name__}+")
+
+    def __sub__(self, other):
+        return MockModule(f"{self.__name__}-")
+
+    def __mul__(self, other):
+        return MockModule(f"{self.__name__}*")
+
+    def __truediv__(self, other):
+        return MockModule(f"{self.__name__}/")
+
+    def __floordiv__(self, other):
+        return MockModule(f"{self.__name__}//")
+
+    def __mod__(self, other):
+        return MockModule(f"{self.__name__}%")
+
+    def __pow__(self, other):
+        return MockModule(f"{self.__name__}**")
+
+    # Reverse operators
+    def __radd__(self, other):
+        return MockModule(f"+{self.__name__}")
+
+    def __rsub__(self, other):
+        return MockModule(f"-{self.__name__}")
+
+    # Boolean conversion (assume truthy)
+    def __bool__(self):
+        return True
+
+    # String/repr for debugging
+    def __str__(self):
+        return f"<MockModule {self.__name__}>"
+
+    def __repr__(self):
+        return f"<MockModule {self.__name__}>"
+
+    # Length (for iteration checks)
+    def __len__(self):
+        return 0
+
+    # Item access (for dict-like or list-like access)
+    def __getitem__(self, key):
+        return MockModule(f"{self.__name__}[{key}]")
+
+    def __setitem__(self, key, value):
+        pass
+
+    def __delitem__(self, key):
+        pass
+
+    def __contains__(self, item):
+        return False
+
+    # Iteration support
+    def __iter__(self):
+        return iter([])
+
+    # Context manager support (for 'with' statements)
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    # Descriptor protocol
+    def __get__(self, obj, objtype=None):
+        return self
+
+    def __set__(self, obj, value):
+        pass
+
+    # Async support
+    def __await__(self):
+        return iter([])
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
 
 class MockFile:
     """Mock file object that supports context manager protocol"""
@@ -226,40 +412,178 @@ class MockSocket:
     def __exit__(self, *args):
         return False
     def connect(self, *args):
-        RUNTIME_EVENTS.append("network")
+        _get_runtime_events().append("network")
         raise RuntimeError("Network access blocked during audit")
     def bind(self, *args):
-        RUNTIME_EVENTS.append("network")
+        _get_runtime_events().append("network")
     def listen(self, *args):
-        RUNTIME_EVENTS.append("network")
+        _get_runtime_events().append("network")
 
 def _hook_open(*args, **kwargs):
-    RUNTIME_EVENTS.append("file")
+    _get_runtime_events().append("file")
     return MockFile()
 
 def _hook_system(*args, **kwargs):
-    RUNTIME_EVENTS.append("command")
+    _get_runtime_events().append("command")
     return 0
 
 def _hook_socket(*args, **kwargs):
-    RUNTIME_EVENTS.append("network")
+    _get_runtime_events().append("network")
     return MockSocket()
 
-def install_runtime_hooks():
+def _hook_subprocess_run(*args, **kwargs):
+    _get_runtime_events().append("command")
+    # Return a mock CompletedProcess object
+    class MockCompletedProcess:
+        def __init__(self):
+            self.returncode = 0
+            self.stdout = ""
+            self.stderr = ""
+    return MockCompletedProcess()
+
+def _hook_subprocess_call(*args, **kwargs):
+    _get_runtime_events().append("command")
+    return 0
+
+def _hook_subprocess_popen(*args, **kwargs):
+    _get_runtime_events().append("command")
+    # Return a mock Popen object
+    class MockPopen:
+        def __init__(self):
+            self.returncode = 0
+            self.pid = 0
+        def communicate(self, *args, **kwargs):
+            return ("", "")
+        def wait(self, *args, **kwargs):
+            return 0
+        def poll(self):
+            return 0
+    return MockPopen()
+
+# Path method hooks
+def _hook_path_open(self, *args, **kwargs):
+    _get_runtime_events().append("file")
+    return MockFile()
+
+def _hook_path_read_text(self, *args, **kwargs):
+    _get_runtime_events().append("file")
+    return ""
+
+def _hook_path_read_bytes(self, *args, **kwargs):
+    _get_runtime_events().append("file")
+    return b""
+
+def _hook_path_write_text(self, *args, **kwargs):
+    _get_runtime_events().append("file")
+    return 0
+
+def _hook_path_write_bytes(self, *args, **kwargs):
+    _get_runtime_events().append("file")
+    return 0
+
+def _hook_exit(code=0):
+    """Intercept exit calls and raise exception instead of exiting"""
+    raise MockExit(code)
+
+def _hook_import(name, globals=None, locals=None, fromlist=(), level=0):
+    """
+    Custom import hook that falls back to mock modules when imports fail.
+    This allows runtime scanning even when dependencies are not installed.
+    """
+    try:
+        # Try normal import first
+        return _ORIGINAL_IMPORT(name, globals, locals, fromlist, level)
+    except (ImportError, ModuleNotFoundError):
+        # If import fails, return a mock module
+        mock_module = MockModule(name)
+
+        # Track that we mocked this module (for cleanup)
+        _get_mocked_modules().add(name)
+
+        # Cache it in sys.modules to avoid repeated mock creation
+        sys.modules[name] = mock_module
+
+        # If importing specific items (from X import Y), handle fromlist
+        if fromlist:
+            for item in fromlist:
+                setattr(mock_module, item, MockModule(f"{name}.{item}"))
+
+        return mock_module
+
+def install_runtime_hooks(fake_argv=None):
+    global _ORIGINAL_ARGV
+
+    # Hook import system to allow missing dependencies
+    builtins.__import__ = _hook_import
+
+    # Hook exit functions to prevent scanned code from killing the auditor
+    sys.exit = _hook_exit
+    builtins.exit = _hook_exit
+    builtins.quit = _hook_exit
+
+    # Mock sys.argv to prevent scanned code from parsing auditor's arguments
+    _ORIGINAL_ARGV = sys.argv.copy()
+    sys.argv = fake_argv if fake_argv is not None else ["<scanned_file>"]
+
+    # Hook builtin and os file/command operations
     builtins.open = _hook_open
     os.system = _hook_system
     socket.socket = _hook_socket
 
+    # Hook subprocess module (multiple entry points)
+    subprocess.run = _hook_subprocess_run
+    subprocess.call = _hook_subprocess_call
+    subprocess.Popen = _hook_subprocess_popen
+
+    # Hook io module (alternative to builtins.open)
+    io.open = _hook_open
+
+    # Hook Path methods (pathlib file operations)
+    Path.open = _hook_path_open
+    Path.read_text = _hook_path_read_text
+    Path.read_bytes = _hook_path_read_bytes
+    Path.write_text = _hook_path_write_text
+    Path.write_bytes = _hook_path_write_bytes
+
 def uninstall_runtime_hooks():
+    global _ORIGINAL_ARGV
+
+    # Restore import system
+    builtins.__import__ = _ORIGINAL_IMPORT
+
+    # Restore exit functions
+    sys.exit = _ORIGINAL_SYS_EXIT
+    builtins.exit = _ORIGINAL_BUILTINS_EXIT
+    builtins.quit = _ORIGINAL_BUILTINS_QUIT
+
+    # Restore sys.argv
+    if _ORIGINAL_ARGV is not None:
+        sys.argv = _ORIGINAL_ARGV
+
+    # Clean up mocked modules from sys.modules
+    for module_name in _get_mocked_modules():
+        sys.modules.pop(module_name, None)
+
+    # Restore all original functions
     builtins.open = _ORIGINAL_OPEN
     os.system = _ORIGINAL_OS_SYSTEM
     socket.socket = _ORIGINAL_SOCKET
+    subprocess.run = _ORIGINAL_SUBPROCESS_RUN
+    subprocess.call = _ORIGINAL_SUBPROCESS_CALL
+    subprocess.Popen = _ORIGINAL_SUBPROCESS_POPEN
+    io.open = _ORIGINAL_IO_OPEN
+
+    # Restore Path methods
+    Path.open = _ORIGINAL_PATH_OPEN
+    Path.read_text = _ORIGINAL_PATH_READ_TEXT
+    Path.read_bytes = _ORIGINAL_PATH_READ_BYTES
+    Path.write_text = _ORIGINAL_PATH_WRITE_TEXT
+    Path.write_bytes = _ORIGINAL_PATH_WRITE_BYTES
 
 def runtime_scan(path: Path):
-    global RUNTIME_EVENTS
-
-    # Clear previous events
-    RUNTIME_EVENTS = []
+    # Clear previous events and mocked modules (thread-safe)
+    _clear_runtime_events()
+    _clear_mocked_modules()
 
     # Read file content BEFORE installing hooks to avoid breaking file operations
     try:
@@ -268,18 +592,39 @@ def runtime_scan(path: Path):
         print("error runtime (reading file): ", e)
         return []
 
-    install_runtime_hooks()
+    # Prepare a minimal globals dict with standard Python variables
+    # Note: We use the same dict for globals and locals so imports are accessible
+    exec_globals = {
+        "__name__": "__main__",
+        "__file__": str(path),
+        "__builtins__": builtins,
+        "__doc__": None,
+        "__package__": None,
+    }
+
+    # Create a fake sys.argv that won't cause argument parsing issues
+    # Use the scanned file name as argv[0]
+    fake_argv = [str(path)]
+
+    install_runtime_hooks(fake_argv=fake_argv)
     try:
-        exec(content, {}, {})
+        # Use exec_globals for both globals and locals (defaults when only one arg provided)
+        exec(content, exec_globals)
+    except MockExit as e:
+        # Scanned code called exit() - this is fine, just stop execution
+        pass
     except Exception as e:
+        # Other errors - log but continue
         print("error runtime (execution): ", e)
     finally:
-        # Always restore original functions
+        # Always restore original functions and clean up mocked modules
         uninstall_runtime_hooks()
 
+    # Get thread-local events
+    events = _get_runtime_events()
     return (
         [{"category": "runtime_event", "line": "runtime"}]
-        if RUNTIME_EVENTS else []
+        if events else []
     )
 
 # ======================================================
@@ -512,12 +857,12 @@ def scan_repo(root: Path, mode: str):
         files.append(file_entry)
 
     # -------------------------------------------------
-    # Phase 4 — runtime (single entry file)
+    # Phase 4 — runtime (all Python files)
     # -------------------------------------------------
 
     if run_runtime:
-        entry = next((f for f in files if f["name"].endswith(".py")), None)
-        if entry:
+        python_files = [f for f in files if f["name"].endswith(".py")]
+        for entry in python_files:
             runtime_findings = runtime_scan(Path(entry["name"]))
             if runtime_findings:
                 entry["findings"].extend(runtime_findings)
