@@ -6,6 +6,7 @@ Modes:
 - static   → regex + AST
 - prompt   → prompt logic + prompt fuzz
 - runtime  → runtime behavior only
+- llm      → LLM based analysis
 - all      → everything
 
 Decision filter:
@@ -521,7 +522,7 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         print(
             "Usage: python skill_audit_complete.py <path> "
-            "[--mode static|prompt|runtime|all] "
+            "[--mode static|prompt|runtime|llm|all] "
             "[--decision all|deny|review|quarantine|deny,review]"
         )
         sys.exit(1)
