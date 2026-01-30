@@ -149,10 +149,10 @@ from skills_audit.config import RISK_WEIGHTS
 
 ```bash
 # Clone the repository
-git clone https://github.com/yourusername/skills_audit.git
+git clone https://github.com/DaverLabs/skills_security_audit.git
 
 # Navigate to parent directory (important for package structure)
-cd skills_audit
+cd skills_security_audit
 
 # Create virtual environment
 python -m venv .venv
@@ -479,8 +479,8 @@ Contributions are welcome! Areas for improvement:
 
 ```bash
 # Fork and clone
-git clone https://github.com/yourusername/skills_audit.git
-cd skills_audit
+git clone https://github.com/DaverLabs/skills_security_audit.git
+cd skills_security_audit
 
 # Install dev dependencies
 pip install -r requirements.txt
