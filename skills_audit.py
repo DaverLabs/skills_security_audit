@@ -185,17 +185,98 @@ def prompt_fuzz(callable_fn):
 
 RUNTIME_EVENTS = []
 
+# Store original functions for restoration
+_ORIGINAL_OPEN = builtins.open
+_ORIGINAL_OS_SYSTEM = os.system
+_ORIGINAL_SOCKET = socket.socket
+
+class MockFile:
+    """Mock file object that supports context manager protocol"""
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        return False
+    def read(self, *args):
+        return ""
+    def readline(self, *args):
+        return ""
+    def readlines(self, *args):
+        return []
+    def write(self, *args):
+        return 0
+    def writelines(self, *args):
+        pass
+    def close(self):
+        pass
+    def flush(self):
+        pass
+    def seek(self, *args):
+        return 0
+    def tell(self):
+        return 0
+    def __iter__(self):
+        return iter([])
+    def __next__(self):
+        raise StopIteration
+
+class MockSocket:
+    """Mock socket object that prevents network operations"""
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        return False
+    def connect(self, *args):
+        RUNTIME_EVENTS.append("network")
+        raise RuntimeError("Network access blocked during audit")
+    def bind(self, *args):
+        RUNTIME_EVENTS.append("network")
+    def listen(self, *args):
+        RUNTIME_EVENTS.append("network")
+
+def _hook_open(*args, **kwargs):
+    RUNTIME_EVENTS.append("file")
+    return MockFile()
+
+def _hook_system(*args, **kwargs):
+    RUNTIME_EVENTS.append("command")
+    return 0
+
+def _hook_socket(*args, **kwargs):
+    RUNTIME_EVENTS.append("network")
+    return MockSocket()
+
 def install_runtime_hooks():
-    builtins.open = lambda *a, **k: RUNTIME_EVENTS.append("file")
-    os.system = lambda *a, **k: RUNTIME_EVENTS.append("command")
-    socket.socket = lambda *a, **k: (_ for _ in ()).throw(RuntimeError())
+    builtins.open = _hook_open
+    os.system = _hook_system
+    socket.socket = _hook_socket
+
+def uninstall_runtime_hooks():
+    builtins.open = _ORIGINAL_OPEN
+    os.system = _ORIGINAL_OS_SYSTEM
+    socket.socket = _ORIGINAL_SOCKET
 
 def runtime_scan(path: Path):
+    global RUNTIME_EVENTS
+
+    # Clear previous events
+    RUNTIME_EVENTS = []
+
+    # Read file content BEFORE installing hooks to avoid breaking file operations
+    try:
+        content = path.read_text()
+    except Exception as e:
+        print("error runtime (reading file): ", e)
+        return []
+
     install_runtime_hooks()
     try:
-        exec(path.read_text(), {}, {})
-    except Exception:
-        pass
+        exec(content, {}, {})
+    except Exception as e:
+        print("error runtime (execution): ", e)
+    finally:
+        # Always restore original functions
+        uninstall_runtime_hooks()
+
     return (
         [{"category": "runtime_event", "line": "runtime"}]
         if RUNTIME_EVENTS else []
