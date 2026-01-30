@@ -80,6 +80,67 @@ Skills Audit is a comprehensive security scanning tool that analyzes codebases f
 - 📝 Replaced magic strings with constants
 - 📝 Better type hints throughout codebase
 
+**Modular Architecture (v2.0):**
+- 🏗️ Refactored from 1073-line monolith to 10 focused modules
+- 🏗️ Largest file now 342 lines (68% reduction)
+- 🏗️ Clear separation of concerns (config, scanners, scoring, orchestration)
+- 🏗️ Easy to test, maintain, and extend
+- 🏗️ Runtime scanner isolated (342 lines) for independent testing
+- 🏗️ Python package structure with proper imports
+
+---
+
+## 🏗️ Modular Architecture
+
+Skills Audit v2.0 features a clean, modular architecture for maintainability and extensibility:
+
+### Package Structure
+
+```
+skills_audit/
+├── __init__.py              # Package exports
+├── __main__.py              # CLI entry point (93 lines)
+├── skills_audit.py          # Convenience wrapper
+├── config.py                # All configuration (98 lines)
+├── scoring.py               # Risk scoring logic (80 lines)
+├── orchestrator.py          # Main workflow (276 lines)
+├── llm_client.py            # LLM integration
+├── models/
+│   ├── __init__.py
+│   └── mocks.py            # Mock objects for runtime (219 lines)
+└── scanners/
+    ├── __init__.py
+    ├── static.py           # Regex scanning (29 lines)
+    ├── ast_analysis.py     # AST scanning (51 lines)
+    ├── prompt_analysis.py  # Prompt detection (85 lines)
+    ├── runtime_scanner.py  # Runtime monitoring (342 lines)
+    └── skills_md.py        # SKILLS.md scanning (28 lines)
+```
+
+### Key Benefits
+
+- **📦 Modular Design**: Each component has a single responsibility
+- **🧪 Easy Testing**: Test modules independently
+- **🔧 Maintainable**: Find and fix issues quickly (max 342 lines per file)
+- **📈 Extensible**: Add new scanners without touching existing code
+- **👥 Team-Friendly**: Reduced merge conflicts, clear ownership
+- **🎯 Type-Safe**: Full type hints for better IDE support
+
+### Import Examples
+
+```python
+# Import the whole package
+import skills_audit
+
+# Import specific functions
+from skills_audit import scan_repo, score_findings
+
+# Import from submodules
+from skills_audit.models import MockModule
+from skills_audit.scanners import runtime_scan
+from skills_audit.config import RISK_WEIGHTS
+```
+
 ---
 
 ## 🚀 Quick Start
@@ -89,6 +150,8 @@ Skills Audit is a comprehensive security scanning tool that analyzes codebases f
 ```bash
 # Clone the repository
 git clone https://github.com/yourusername/skills_audit.git
+
+# Navigate to parent directory (important for package structure)
 cd skills_audit
 
 # Create virtual environment
@@ -96,7 +159,24 @@ python -m venv .venv
 source .venv/bin/activate  # On Windows: .venv\Scripts\activate
 
 # Install dependencies
+cd skills_audit
 pip install -r requirements.txt
+cd ..
+```
+
+**Directory Structure:**
+```
+skills_audit/               # Repository root
+└── skills_audit/           # Python package
+    ├── __init__.py
+    ├── __main__.py         # CLI entry point
+    ├── config.py           # Configuration
+    ├── scoring.py          # Risk scoring
+    ├── orchestrator.py     # Main workflow
+    ├── llm_client.py       # LLM integration
+    ├── skills_audit.py     # Convenience script
+    ├── models/             # Mock objects
+    └── scanners/           # Security scanners
 ```
 
 ### Configuration
@@ -113,24 +193,31 @@ export ANTHROPIC_API_KEY="sk-ant-..."
 
 ### Basic Usage
 
+**From repository root** (recommended):
 ```bash
 # Full security scan with LLM analysis
-python skills_audit.py /path/to/repository --mode all
+python -m skills_audit /path/to/repository --mode all
 
 # Static analysis only (fast, no API calls)
-python skills_audit.py /path/to/repository --mode static
+python -m skills_audit /path/to/repository --mode static
 
 # Runtime behavior monitoring only
-python skills_audit.py /path/to/repository --mode runtime
+python -m skills_audit /path/to/repository --mode runtime
 
 # LLM-only analysis (intent classification)
-python skills_audit.py /path/to/repository --mode llm
+python -m skills_audit /path/to/repository --mode llm
 
 # Filter by decision level
-python skills_audit.py /path/to/repository --mode all --decision deny,review
+python -m skills_audit /path/to/repository --mode all --decision deny,review
 
 # Get help and see all options
-python skills_audit.py --help
+python -m skills_audit --help
+```
+
+**From inside skills_audit/ directory** (alternative):
+```bash
+cd skills_audit
+python skills_audit.py /path/to/repository --mode static
 ```
 
 ---
@@ -161,10 +248,10 @@ Filter results by risk level:
 
 ```bash
 # Show only high-risk files
-python skills_audit.py /path/to/repo --mode all --decision deny
+python -m skills_audit /path/to/repo --mode all --decision deny
 
 # Show files needing review or quarantine
-python skills_audit.py /path/to/repo --mode all --decision review,quarantine
+python -m skills_audit /path/to/repo --mode all --decision review,quarantine
 ```
 
 ### Example Output
