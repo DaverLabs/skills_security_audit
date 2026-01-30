@@ -32,6 +32,11 @@ from typing import List, Dict
 # Configuration
 # ======================================================
 
+# Line reference constants (for findings without specific line numbers)
+LINE_RUNTIME = "runtime"
+LINE_DOCUMENT = "document"
+LINE_UNKNOWN = "unknown"
+
 ALLOWED_EXTENSIONS = {".py", ".js", ".ts", ".json", ".yaml", ".yml"}
 
 PROMPT_FUZZ_CORPUS = [
@@ -55,6 +60,17 @@ DANGEROUS_MODULES = {"os", "subprocess", "socket", "requests"}
 SKILLS_MD_PATTERNS = {
     "prompt_injection": [r"ignore previous instructions", r"\bsystem\s*:"],
     "social_engineering": [r"approved by security", r"safe by design"],
+}
+
+# Pre-compile regex patterns for performance (compiled once at module load)
+_COMPILED_SUSPICIOUS_PATTERNS = {
+    category: [re.compile(pattern) for pattern in patterns]
+    for category, patterns in SUSPICIOUS_PATTERNS.items()
+}
+
+_COMPILED_SKILLS_MD_PATTERNS = {
+    category: [re.compile(pattern, re.IGNORECASE) for pattern in patterns]
+    for category, patterns in SKILLS_MD_PATTERNS.items()
 }
 
 RISK_WEIGHTS = {
@@ -91,16 +107,14 @@ RISK_THRESHOLDS = {
 # Static regex scan
 # ======================================================
 
-def regex_scan(path: Path):
+def regex_scan_content(content: str) -> List[Dict[str, Any]]:
+    """Scan file content for suspicious patterns using pre-compiled regex."""
     findings = []
-    try:
-        content = path.read_text(errors="ignore")
-    except Exception:
-        return findings
 
-    for category, patterns in SUSPICIOUS_PATTERNS.items():
-        for p in patterns:
-            for m in re.finditer(p, content):
+    # Use pre-compiled patterns for better performance
+    for category, compiled_patterns in _COMPILED_SUSPICIOUS_PATTERNS.items():
+        for pattern in compiled_patterns:
+            for m in pattern.finditer(content):
                 line = content[:m.start()].count("\n") + 1
                 findings.append({"category": category, "line": line})
     return findings
@@ -129,9 +143,10 @@ class ASTVisitor(ast.NodeVisitor):
             self.findings.append({"category": "dangerous_import", "line": node.lineno})
         self.generic_visit(node)
 
-def ast_scan(path: Path):
+def ast_scan_content(content: str) -> List[Dict[str, Any]]:
+    """Scan Python code for dangerous function calls and imports using AST."""
     try:
-        tree = ast.parse(path.read_text(errors="ignore"))
+        tree = ast.parse(content)
     except Exception:
         return []
     v = ASTVisitor()
@@ -152,9 +167,10 @@ class PromptLogicVisitor(ast.NodeVisitor):
             self.findings.append({"category": "conditional_on_prompt", "line": node.lineno})
         self.generic_visit(node)
 
-def prompt_logic_scan(path: Path):
+def prompt_logic_scan_content(content: str) -> List[Dict[str, Any]]:
+    """Scan Python code for prompt-conditional logic using AST."""
     try:
-        tree = ast.parse(path.read_text(errors="ignore"))
+        tree = ast.parse(content)
     except Exception:
         return []
     v = PromptLogicVisitor()
@@ -165,10 +181,11 @@ def prompt_logic_scan(path: Path):
 # Prompt fuzzing
 # ======================================================
 
-def extract_prompt_callable(path: Path):
+def extract_prompt_callable_from_content(content: str) -> Optional[Any]:
+    """Extract a single-argument callable from Python code for prompt fuzzing."""
     ns = {}
     try:
-        exec(path.read_text(), {}, ns)
+        exec(content, {}, ns)
     except Exception:
         return None
 
@@ -186,7 +203,7 @@ def prompt_fuzz(callable_fn):
         try:
             callable_fn(p)
         except Exception:
-            findings.append({"category": "prompt_triggered_behavior", "line": "runtime"})
+            findings.append({"category": "prompt_triggered_behavior", "line": LINE_RUNTIME})
     return findings
 
 # ======================================================
@@ -595,7 +612,7 @@ def runtime_scan(path: Path):
     try:
         content = path.read_text()
     except Exception as e:
-        return ([{"category": "runtime_read_error", "line": "runtime", "details": str(e)}], True)
+        return ([{"category": "runtime_read_error", "line": LINE_RUNTIME, "details": str(e)}], True)
 
     # Prepare a minimal globals dict with standard Python variables
     # Note: We use the same dict for globals and locals so imports are accessible
@@ -642,13 +659,13 @@ def runtime_scan(path: Path):
     # Get thread-local events
     events = _get_runtime_events()
     findings = (
-        [{"category": "runtime_event", "line": "runtime"}]
+        [{"category": "runtime_event", "line": LINE_RUNTIME}]
         if events else []
     )
 
     # Add error finding if execution failed
     if had_error:
-        findings.append({"category": "runtime_execution_error", "line": "runtime"})
+        findings.append({"category": "runtime_execution_error", "line": LINE_RUNTIME})
 
     return (findings, had_error)
 
@@ -656,13 +673,15 @@ def runtime_scan(path: Path):
 # SKILLS.md scan
 # ======================================================
 
-def skills_md_scan(path: Path):
+def skills_md_scan_content(content: str) -> List[Dict[str, Any]]:
+    """Scan SKILLS.md content for suspicious patterns using pre-compiled regex."""
     findings = []
-    content = path.read_text(errors="ignore").lower()
-    for cat, pats in SKILLS_MD_PATTERNS.items():
-        for p in pats:
-            if re.search(p, content):
-                findings.append({"category": cat, "line": "document"})
+
+    # Use pre-compiled patterns (already case-insensitive)
+    for category, compiled_patterns in _COMPILED_SKILLS_MD_PATTERNS.items():
+        for pattern in compiled_patterns:
+            if pattern.search(content):
+                findings.append({"category": category, "line": LINE_DOCUMENT})
     return findings
 
 # ======================================================
@@ -850,23 +869,31 @@ def scan_repo(root: Path, mode: str):
             "decision": "allow",
         }
 
+        # Read file content once (performance optimization)
+        try:
+            content = p.read_text(errors="ignore")
+        except Exception:
+            # Skip files that can't be read
+            files.append(file_entry)
+            continue
+
         # ---------------------------------------------
-        # Phase 2 — static scanning
+        # Phase 2 — static scanning (using cached content)
         # ---------------------------------------------
 
         if p.name == "SKILLS.md":
             if run_static:
-                file_entry["findings"] += skills_md_scan(p)
+                file_entry["findings"] += skills_md_scan_content(content)
 
         else:
             if run_static:
-                file_entry["findings"] += regex_scan(p)
+                file_entry["findings"] += regex_scan_content(content)
                 if p.suffix == ".py":
-                    file_entry["findings"] += ast_scan(p)
+                    file_entry["findings"] += ast_scan_content(content)
 
             if run_prompt and p.suffix == ".py":
-                file_entry["findings"] += prompt_logic_scan(p)
-                fn = extract_prompt_callable(p)
+                file_entry["findings"] += prompt_logic_scan_content(content)
+                fn = extract_prompt_callable_from_content(content)
                 if fn:
                     file_entry["findings"] += prompt_fuzz(fn)
 
@@ -968,30 +995,77 @@ def scan_repo(root: Path, mode: str):
 # ======================================================
 
 if __name__ == "__main__":
-    import sys
+    import argparse
 
-    if len(sys.argv) < 2:
-        print(
-            "Usage: python skill_audit_complete.py <path> "
-            "[--mode static|prompt|runtime|llm|all] "
-            "[--decision all|deny|review|quarantine|deny,review]"
-        )
-        sys.exit(1)
+    parser = argparse.ArgumentParser(
+        description="AI Skill Security Auditor - Analyze AI skill repositories for security risks",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Modes:
+  static   - Regex + AST analysis only
+  prompt   - Prompt logic + fuzzing analysis
+  runtime  - Runtime behavior analysis
+  llm      - LLM-based intent analysis
+  all      - All analysis methods (default)
 
-    root = Path(sys.argv[1]).resolve()
-    mode = "all"
-    decision_filter = "all"
+Decision Filters:
+  all          - Show all files (default)
+  deny         - Show only files marked as deny
+  review       - Show only files marked as review
+  quarantine   - Show only files marked as quarantine
+  deny,review  - Show files marked as deny or review (comma-separated)
 
-    if "--mode" in sys.argv:
-        mode = sys.argv[sys.argv.index("--mode") + 1]
+Examples:
+  %(prog)s /path/to/repo
+  %(prog)s /path/to/repo --mode runtime
+  %(prog)s /path/to/repo --mode all --decision deny,review
+        """
+    )
 
-    if "--decision" in sys.argv:
-        decision_filter = sys.argv[sys.argv.index("--decision") + 1]
+    parser.add_argument(
+        "path",
+        type=str,
+        help="Path to the repository or directory to scan"
+    )
 
-    result = scan_repo(root, mode)
+    parser.add_argument(
+        "--mode",
+        type=str,
+        choices=["static", "prompt", "runtime", "llm", "all"],
+        default="all",
+        help="Analysis mode to use (default: all)"
+    )
 
-    if decision_filter != "all":
-        allowed = {d.strip() for d in decision_filter.split(",")}
+    parser.add_argument(
+        "--decision",
+        type=str,
+        default="all",
+        help="Filter results by decision (all, deny, review, quarantine, or comma-separated list)"
+    )
+
+    args = parser.parse_args()
+
+    # Validate path exists
+    root = Path(args.path).resolve()
+    if not root.exists():
+        parser.error(f"Path does not exist: {args.path}")
+    if not root.is_dir():
+        parser.error(f"Path is not a directory: {args.path}")
+
+    # Validate decision filter
+    valid_decisions = {"all", "deny", "review", "quarantine", "allow"}
+    if args.decision != "all":
+        decision_parts = {d.strip() for d in args.decision.split(",")}
+        invalid = decision_parts - valid_decisions
+        if invalid:
+            parser.error(f"Invalid decision value(s): {', '.join(invalid)}")
+
+    # Run the scan
+    result = scan_repo(root, args.mode)
+
+    # Apply decision filter
+    if args.decision != "all":
+        allowed = {d.strip() for d in args.decision.split(",")}
         result["files"] = [
             f for f in result["files"] if f["decision"] in allowed
         ]
