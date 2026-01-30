@@ -13,6 +13,7 @@ from .config import (
     ALLOWED_EXTENSIONS,
     RISK_WEIGHTS,
     RISK_THRESHOLDS,
+    LLM_CLASSIFICATION_WEIGHTS,
 )
 
 from .models import MockExit, MockModule, MockFile, MockSocket
@@ -35,6 +36,10 @@ from .scoring import (
 
 from .orchestrator import scan_repo, llm_analysis_async
 
+# Import llm_client module and key functions
+from . import llm_client
+from .llm_client import get_llm_client
+
 __all__ = [
     # Version
     "__version__",
@@ -45,6 +50,7 @@ __all__ = [
     "ALLOWED_EXTENSIONS",
     "RISK_WEIGHTS",
     "RISK_THRESHOLDS",
+    "LLM_CLASSIFICATION_WEIGHTS",
     # Models
     "MockExit",
     "MockModule",
@@ -65,4 +71,7 @@ __all__ = [
     # Orchestrator
     "scan_repo",
     "llm_analysis_async",
+    # LLM Client
+    "llm_client",
+    "get_llm_client",
 ]
