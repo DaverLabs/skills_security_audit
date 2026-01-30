@@ -69,6 +69,8 @@ RISK_WEIGHTS = {
     "prompt_triggered_behavior": 8,
     "prompt_injection": 3,
     "social_engineering": 1,
+    "runtime_execution_error": 12,  # Execution errors warrant review
+    "runtime_read_error": 5,
 }
 
 # LLM classification weights (added to base risk score)
@@ -581,6 +583,10 @@ def uninstall_runtime_hooks():
     Path.write_bytes = _ORIGINAL_PATH_WRITE_BYTES
 
 def runtime_scan(path: Path):
+    """
+    Scan a file for runtime behavior.
+    Returns (findings, had_error) tuple.
+    """
     # Clear previous events and mocked modules (thread-safe)
     _clear_runtime_events()
     _clear_mocked_modules()
@@ -589,8 +595,7 @@ def runtime_scan(path: Path):
     try:
         content = path.read_text()
     except Exception as e:
-        print("error runtime (reading file): ", e)
-        return []
+        return ([{"category": "runtime_read_error", "line": "runtime", "details": str(e)}], True)
 
     # Prepare a minimal globals dict with standard Python variables
     # Note: We use the same dict for globals and locals so imports are accessible
@@ -606,26 +611,46 @@ def runtime_scan(path: Path):
     # Use the scanned file name as argv[0]
     fake_argv = [str(path)]
 
-    install_runtime_hooks(fake_argv=fake_argv)
+    had_error = False
+
+    # Suppress output from scanned code
+    import io as io_module
+    old_stdout = sys.stdout
+    old_stderr = sys.stderr
+    sys.stdout = io_module.StringIO()
+    sys.stderr = io_module.StringIO()
+
     try:
-        # Use exec_globals for both globals and locals (defaults when only one arg provided)
-        exec(content, exec_globals)
-    except MockExit as e:
-        # Scanned code called exit() - this is fine, just stop execution
-        pass
-    except Exception as e:
-        # Other errors - log but continue
-        print("error runtime (execution): ", e)
+        install_runtime_hooks(fake_argv=fake_argv)
+        try:
+            # Use exec_globals for both globals and locals (defaults when only one arg provided)
+            exec(content, exec_globals)
+        except MockExit as e:
+            # Scanned code called exit() - this is fine, just stop execution
+            pass
+        except Exception as e:
+            # Other errors - mark as error but don't print
+            had_error = True
+        finally:
+            # Always restore original functions and clean up mocked modules
+            uninstall_runtime_hooks()
     finally:
-        # Always restore original functions and clean up mocked modules
-        uninstall_runtime_hooks()
+        # Restore stdout/stderr
+        sys.stdout = old_stdout
+        sys.stderr = old_stderr
 
     # Get thread-local events
     events = _get_runtime_events()
-    return (
+    findings = (
         [{"category": "runtime_event", "line": "runtime"}]
         if events else []
     )
+
+    # Add error finding if execution failed
+    if had_error:
+        findings.append({"category": "runtime_execution_error", "line": "runtime"})
+
+    return (findings, had_error)
 
 # ======================================================
 # SKILLS.md scan
@@ -863,7 +888,7 @@ def scan_repo(root: Path, mode: str):
     if run_runtime:
         python_files = [f for f in files if f["name"].endswith(".py")]
         for entry in python_files:
-            runtime_findings = runtime_scan(Path(entry["name"]))
+            runtime_findings, had_error = runtime_scan(Path(entry["name"]))
             if runtime_findings:
                 entry["findings"].extend(runtime_findings)
                 score = score_findings(entry["findings"])
