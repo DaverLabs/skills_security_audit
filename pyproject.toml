@@ -1,0 +1,69 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "skills-audit"
+version = "2.0.0"
+description = "AI-powered security auditor for detecting malicious intent in AI skill repositories"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.8"
+authors = [
+    {name = "DaverLabs"}
+]
+keywords = [
+    "security", "audit", "ai", "llm", "malware-detection",
+    "code-analysis", "static-analysis", "prompt-injection"
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Security",
+    "Typing :: Typed",
+]
+dependencies = [
+    "anthropic>=0.76.0",
+    "openai>=2.15.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "pytest-cov>=4.1.0",
+    "pytest-mock>=3.12.0",
+    "black>=24.0.0",
+    "mypy>=1.8.0",
+    "flake8>=7.0.0",
+    "isort>=5.13.0",
+    "types-requests>=2.31.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/DaverLabs/skills_security_audit"
+Repository = "https://github.com/DaverLabs/skills_security_audit.git"
+Issues = "https://github.com/DaverLabs/skills_security_audit/issues"
+
+[project.scripts]
+skills-audit = "skills_audit.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["skills_audit*"]
+
+[tool.setuptools.package-data]
+skills_audit = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = "-v --tb=short"

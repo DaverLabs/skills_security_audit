@@ -97,24 +97,27 @@ Skills Audit v2.0 features a clean, modular architecture for maintainability and
 ### Package Structure
 
 ```
-skills_audit/
-├── __init__.py              # Package exports
-├── __main__.py              # CLI entry point (93 lines)
-├── skills_audit.py          # Convenience wrapper
-├── config.py                # All configuration (98 lines)
-├── scoring.py               # Risk scoring logic (80 lines)
-├── orchestrator.py          # Main workflow (276 lines)
-├── llm_client.py            # LLM integration
-├── models/
-│   ├── __init__.py
-│   └── mocks.py            # Mock objects for runtime (219 lines)
-└── scanners/
-    ├── __init__.py
-    ├── static.py           # Regex scanning (29 lines)
-    ├── ast_analysis.py     # AST scanning (51 lines)
-    ├── prompt_analysis.py  # Prompt detection (85 lines)
-    ├── runtime_scanner.py  # Runtime monitoring (342 lines)
-    └── skills_md.py        # SKILLS.md scanning (28 lines)
+skills_security_audit/           # Repository root
+├── pyproject.toml               # Package configuration
+├── skills_audit/                # Python package
+│   ├── __init__.py              # Package exports
+│   ├── __main__.py              # CLI entry point
+│   ├── config.py                # All configuration
+│   ├── scoring.py               # Risk scoring logic
+│   ├── orchestrator.py          # Main workflow
+│   ├── llm_client.py            # LLM integration
+│   ├── py.typed                 # Type hints marker
+│   ├── models/
+│   │   ├── __init__.py
+│   │   └── mocks.py             # Mock objects for runtime
+│   └── scanners/
+│       ├── __init__.py
+│       ├── static.py            # Regex scanning
+│       ├── ast_analysis.py      # AST scanning
+│       ├── prompt_analysis.py   # Prompt detection
+│       ├── runtime_scanner.py   # Runtime monitoring
+│       └── skills_md.py         # SKILLS.md scanning
+└── tests/                       # Test suite
 ```
 
 ### Key Benefits
@@ -147,36 +150,58 @@ from skills_audit.config import RISK_WEIGHTS
 
 ### Installation
 
+#### From PyPI (Recommended)
+
+```bash
+# Install with uv (recommended)
+uv pip install skills-audit
+
+# Or with pip
+pip install skills-audit
+```
+
+#### From Source
+
 ```bash
 # Clone the repository
 git clone https://github.com/DaverLabs/skills_security_audit.git
-
-# Navigate to parent directory (important for package structure)
 cd skills_security_audit
 
-# Create virtual environment
-python -m venv .venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
+# Install with uv (recommended)
+uv pip install -e .
 
-# Install dependencies
-cd skills_audit
-pip install -r requirements.txt
-cd ..
+# Or with pip
+pip install -e .
+```
+
+#### Development Installation
+
+```bash
+# Clone and install with dev dependencies
+git clone https://github.com/DaverLabs/skills_security_audit.git
+cd skills_security_audit
+
+# With uv (recommended)
+uv pip install -e ".[dev]"
+
+# Or with pip
+pip install -e ".[dev]"
 ```
 
 **Directory Structure:**
 ```
-skills_audit/               # Repository root
-└── skills_audit/           # Python package
-    ├── __init__.py
-    ├── __main__.py         # CLI entry point
-    ├── config.py           # Configuration
-    ├── scoring.py          # Risk scoring
-    ├── orchestrator.py     # Main workflow
-    ├── llm_client.py       # LLM integration
-    ├── skills_audit.py     # Convenience script
-    ├── models/             # Mock objects
-    └── scanners/           # Security scanners
+skills_security_audit/      # Repository root
+├── pyproject.toml          # Package configuration
+├── skills_audit/           # Python package
+│   ├── __init__.py
+│   ├── __main__.py         # CLI entry point
+│   ├── config.py           # Configuration
+│   ├── scoring.py          # Risk scoring
+│   ├── orchestrator.py     # Main workflow
+│   ├── llm_client.py       # LLM integration
+│   ├── models/             # Mock objects
+│   └── scanners/           # Security scanners
+└── tests/                  # Test suite
 ```
 
 ### Configuration
@@ -193,31 +218,30 @@ export ANTHROPIC_API_KEY="sk-ant-..."
 
 ### Basic Usage
 
-**From repository root** (recommended):
+**Using the CLI command** (after installation):
 ```bash
 # Full security scan with LLM analysis
-python -m skills_audit /path/to/repository --mode all
+skills-audit /path/to/repository --mode all
 
 # Static analysis only (fast, no API calls)
-python -m skills_audit /path/to/repository --mode static
+skills-audit /path/to/repository --mode static
 
 # Runtime behavior monitoring only
-python -m skills_audit /path/to/repository --mode runtime
+skills-audit /path/to/repository --mode runtime
 
 # LLM-only analysis (intent classification)
-python -m skills_audit /path/to/repository --mode llm
+skills-audit /path/to/repository --mode llm
 
 # Filter by decision level
-python -m skills_audit /path/to/repository --mode all --decision deny,review
+skills-audit /path/to/repository --mode all --decision deny,review
 
 # Get help and see all options
-python -m skills_audit --help
+skills-audit --help
 ```
 
-**From inside skills_audit/ directory** (alternative):
+**Alternative: Using Python module syntax**:
 ```bash
-cd skills_audit
-python skills_audit.py /path/to/repository --mode static
+python -m skills_audit /path/to/repository --mode static
 ```
 
 ---
@@ -248,10 +272,10 @@ Filter results by risk level:
 
 ```bash
 # Show only high-risk files
-python -m skills_audit /path/to/repo --mode all --decision deny
+skills-audit /path/to/repo --mode all --decision deny
 
 # Show files needing review or quarantine
-python -m skills_audit /path/to/repo --mode all --decision review,quarantine
+skills-audit /path/to/repo --mode all --decision review,quarantine
 ```
 
 ### Example Output
@@ -482,18 +506,23 @@ Contributions are welcome! Areas for improvement:
 git clone https://github.com/DaverLabs/skills_security_audit.git
 cd skills_security_audit
 
-# Install dev dependencies
-pip install -r requirements.txt
-pip install pytest black mypy
+# Install with dev dependencies using uv (recommended)
+uv pip install -e ".[dev]"
+
+# Or with pip
+pip install -e ".[dev]"
 
 # Run tests
-pytest tests/
+pytest
 
 # Format code
 black .
 
 # Type check
 mypy .
+
+# Build the package
+uv build
 ```
 
 ---
